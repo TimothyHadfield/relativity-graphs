@@ -6,7 +6,7 @@ Notes for a future Claude. Tim's global rules in `~/.claude/CLAUDE.md` still app
 - A single-page physics toy. It has four interactive Chart.js graphs: time dilation, length contraction, the relativistic rocket equation (six propellants) and relativistic vs Newtonian kinetic energy.
 - Users: Tim and anyone he shows it to. There are no accounts, no backend and no stored data.
 - Live: https://timothyhadfield.github.io/relativity-graphs/ (repo `TimothyHadfield/relativity-graphs`, public).
-- The README says it's "best on a laptop": right-click-hold shows exact values and double-click zooms. Neither works on a phone.
+- The README says it's "best on a laptop": right-click-hold shows exact values and double-click zooms. On a phone: drag or tap for values, double-tap to zoom.
 
 ## File map
 - `index.html`: everything. CSS, the head script (shared custom tooltip, crosshair plugin, right-click-hold and double-click zoom handlers, reset on double-click outside), and the body script (physics functions and the four charts).
@@ -25,7 +25,7 @@ Notes for a future Claude. Tim's global rules in `~/.claude/CLAUDE.md` still app
 
 ## Test
 - There is no test suite, and none should be added without Tim asking. Verify with `node ~/.claude/tools/phone-view.mjs http://localhost:8106/ --desktop --eval "<js>"`. The chart objects (`timeChart`, `spaceChart`, `rocketChart`, `keChart`) and the functions (`fuelMass`, `relKE`, `gamma`, `timeDilation`) are globals, so `--eval` can call them directly.
-- Check at phone width too (`--full`). The page has **no meta viewport**, so iPhone renders it as a zoomed-out 980px desktop page. The README phone screenshot shows that look.
+- Check at phone width too (`--full`). Since 2026-12-01 it has a viewport tag, a phone layout (max-width 700px) and touch controls (`pointer: coarse`).
 
 ## Deploy
 - GitHub Pages from `main`, root folder. Push to `main` and Pages rebuilds. Check it with `python ~/.claude/hooks/live-check.py "<main checkout>"`.

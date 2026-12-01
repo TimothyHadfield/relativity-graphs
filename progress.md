@@ -22,10 +22,12 @@ None.
 - None recorded from Tim for this project yet. The global ones apply.
 
 ## Traps
-- There's no meta viewport. The phone look is a zoomed-out desktop page, and the README screenshot shows that look. Don't add one without Tim's OK.
-- Right-click-hold and double-click don't exist on a phone.
+- Touch code lives in `attachChartInteractions`. Touchend is cancelled there so Chart.js never sees a pretend click; the rocket fuel zoom is called by hand after the double-tap window (320 ms).
+- README's phone screenshot still shows the old zoomed-out look.
 
 ## Decisions
+- 2026-12-01: Phone version (Tim's general go for the wave). Viewport tag; smaller graphs and text under 700 px; drag or tap a graph = exact values, double-tap = zoom, tap a rocket line = fuel zoom, a Reset zoom button while zoomed. Laptop pixels unchanged (pixel diff at 1440).
+- 2026-12-01: Fixed: zoomed axes showed rounded-off wrong speeds (0.988c read "0.99c" at an odd tick); a fuel zoom after a double-click zoom could put x.min past x.max; Reset zoom left x.min zoomed.
 - 2026-10-16: Rocket tooltip threshold for "more than the mass of the observable universe" is now 1.5e53 kg (it was 1e30 kg, about half a Sun). The "~N suns" branch is live again.
 - 2026-10-16: KE ratio shows 1.00× at v = 0 (the limit) instead of NaN×. KE uses the cancellation-free form of γ−1.
 

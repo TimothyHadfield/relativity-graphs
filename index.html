@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="description" content="Interactive graphs of time dilation, length contraction, the relativistic rocket equation and relativistic kinetic energy.">
@@ -149,6 +150,15 @@ function showTooltipAt(chart, canvasX, canvasY, pageX, pageY) {
   el.innerHTML = buildTooltipHtml(chart, canvasX);
   el.style.display = 'block';
   // Position: offset from cursor, but keep on-screen
+  if (rightClickState.touch) { // a finger would cover it: sit above the graph, else below, inside the screen
+    const r = el.getBoundingClientRect(), box = chart.canvas.parentElement.getBoundingClientRect();
+    let t = box.top - r.height - 4;
+    if (t < 8) t = box.bottom + 4;
+    if (t + r.height > window.innerHeight - 8) t = pageY > window.innerHeight / 2 ? 8 : window.innerHeight - r.height - 8;
+    el.style.left = Math.max(8, Math.min(pageX - r.width / 2, window.innerWidth - r.width - 8)) + 'px';
+    el.style.top = t + 'px';
+    return;
+  }
   let left = pageX + 15;
   let top = pageY + 15;
   // Measure after setting content
@@ -212,8 +222,10 @@ function attachChartInteractions(chart) {
     window.__suppressRocketClick = true;
     setTimeout(() => { window.__suppressRocketClick = false; }, 400);
 
-    const rect = canvas.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
+    zoomAt(e.clientX - canvas.getBoundingClientRect().left);
+  });
+
+  function zoomAt(clickX) {
     const dataX = chart.scales.x.getValueForPixel(clickX);
 
     const currentMin = chart.scales.x.min;
@@ -240,9 +252,124 @@ function attachChartInteractions(chart) {
 
     chart.options.scales.x.min = newMin;
     chart.options.scales.x.max = newMax;
+    fitTicks(chart);
     chart.update();
+  }
+
+  // ----- Touch: drag or hold = exact values, double-tap = zoom, tap on the rocket graph = zoom to that fuel -----
+  const resetBtn = document.createElement('button');
+  resetBtn.className = 'touch-reset';
+  resetBtn.textContent = 'Reset zoom';
+  resetBtn.addEventListener('click', () => { hideReading(); resetChart(chart); });
+  canvas.parentElement.appendChild(resetBtn);
+  chart.$resetBtn = resetBtn;
+
+  let start = null, lastTap = null, tapTimer = null, holdTimer = null, reading = false;
+  const at = t => { const r = canvas.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top, cx: t.clientX, cy: t.clientY }; };
+  function read(p) {
+    reading = true;
+    if (rightClickState.activeChart && rightClickState.activeChart !== chart) hideReading();
+    rightClickState.touch = true;
+    rightClickState.activeChart = chart;
+    rightClickState.canvasX = Math.max(chart.chartArea.left, Math.min(chart.chartArea.right, p.x));
+    chart.render();
+    showTooltipAt(chart, rightClickState.canvasX, p.y, p.cx, p.cy);
+  }
+  canvas.addEventListener('touchstart', (e) => {
+    clearTimeout(holdTimer);
+    if (e.touches.length > 1) { start = null; return; }
+    const wasOpen = rightClickState.activeChart === chart;
+    start = at(e.touches[0]);
+    start.last = start;
+    reading = false;
+    start.wasOpen = wasOpen;
+    holdTimer = setTimeout(() => { if (start) read(start.last); }, 180);
+  }, { passive: true });
+  canvas.addEventListener('touchmove', (e) => {
+    if (!start || e.touches.length > 1) return;
+    const p = at(e.touches[0]);
+    const dx = Math.abs(p.x - start.x), dy = Math.abs(p.y - start.y);
+    if (!reading && dy > 10 && dy > dx) { clearTimeout(holdTimer); start = null; return; } // a page scroll
+    start.last = p;
+    if (reading || dx > 8) { clearTimeout(holdTimer); if (e.cancelable) e.preventDefault(); read(p); }
+  }, { passive: false });
+  canvas.addEventListener('touchcancel', () => { clearTimeout(holdTimer); start = null; });
+  canvas.addEventListener('touchend', (e) => {
+    clearTimeout(holdTimer);
+    if (!start) return;
+    if (e.cancelable) e.preventDefault(); // no pretend mouse events afterwards
+    const p = start;
+    start = null;
+    if (reading) return; // the values stay up until the next touch
+    const now = Date.now();
+    clearTimeout(tapTimer);
+    if (lastTap && now - lastTap.t < 320 && Math.abs(lastTap.x - p.x) < 30 && Math.abs(lastTap.y - p.y) < 30) {
+      lastTap = null;
+      hideReading();
+      zoomAt(Math.max(chart.chartArea.left, Math.min(chart.chartArea.right, p.x)));
+      return;
+    }
+    lastTap = { t: now, x: p.x, y: p.y };
+    if (p.y < chart.chartArea.top || p.y > chart.chartArea.bottom) return;
+    tapTimer = setTimeout(() => {
+      if (p.wasOpen) { hideReading(); return; }
+      if (chart.options.onClick) {
+        const found = chart.getElementsAtEventForMode({ x: p.x, y: p.y, native: {}, type: 'click' }, 'index', { intersect: false }, false);
+        chart.options.onClick({ x: p.x, y: p.y }, found, chart);
+      } else read(p);
+    }, 320);
   });
 }
+
+function hideReading() {
+  const chart = rightClickState.activeChart;
+  rightClickState.activeChart = null;
+  rightClickState.touch = false;
+  hideTooltip();
+  if (chart) chart.render();
+}
+// Values left up by a touch go away on a scroll or a touch anywhere else
+document.addEventListener('touchstart', (e) => {
+  const chart = rightClickState.activeChart;
+  if (rightClickState.touch && chart && e.target !== chart.canvas) hideReading();
+}, { passive: true });
+window.addEventListener('scroll', () => { if (rightClickState.touch) hideReading(); }, { passive: true });
+
+const ZOOM_HINT = matchMedia('(pointer: coarse)').matches
+  ? 'Tap any line to zoom to that fuel. Double-tap to zoom in on that x-point.'
+  : 'Click any line to zoom the axes to that fuel. Double-click anywhere on the graph to zoom in on that x-point; double-click off the graph to reset.';
+
+// A zoomed x-axis gets round tick values that fit its span (before: two odd ticks with rounded-off labels)
+function fitTicks(chart) {
+  const x = chart.options.scales.x, o = chart.$originalBounds, span = x.max - x.min;
+  const zoomed = x.min !== o.xMin || x.max !== o.xMax;
+  x.ticks.includeBounds = !zoomed;
+  if (o.xMax === 6) { // the two log-speed axes
+    const raw = span / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+    x.ticks.stepSize = zoomed ? (m < 1.5 ? 1 : m < 3.5 ? 2 : 5) * p : 1;
+  }
+}
+
+function resetChart(chart) {
+  chart.options.scales.x.min = chart.$originalBounds.xMin;
+  chart.options.scales.x.max = chart.$originalBounds.xMax;
+  fitTicks(chart);
+  if (chart === window.rocketChartRef) {
+    chart.options.scales.y.min = 0.1;
+    chart.options.scales.y.max = undefined;
+    document.getElementById('zoomInfo').innerHTML = ZOOM_HINT;
+  }
+  chart.update();
+}
+
+// Shows each graph's touch Reset button only while that graph is zoomed
+Chart.register({
+  id: 'touchReset',
+  afterUpdate: (chart) => {
+    const o = chart.$originalBounds, x = chart.options.scales.x;
+    if (chart.$resetBtn) chart.$resetBtn.classList.toggle('on', x.min !== o.xMin || x.max !== o.xMax);
+  }
+});
 
 // Global mouseup releases right-click hold
 document.addEventListener('mouseup', (e) => {
@@ -258,17 +385,7 @@ document.addEventListener('mouseup', (e) => {
 document.addEventListener('dblclick', (e) => {
   if (e.target.tagName === 'CANVAS') return;
   if (window.allCharts) {
-    window.allCharts.forEach(chart => {
-      chart.options.scales.x.min = chart.$originalBounds.xMin;
-      chart.options.scales.x.max = chart.$originalBounds.xMax;
-      if (chart === window.rocketChartRef) {
-        chart.options.scales.y.min = 0.1;
-        chart.options.scales.y.max = undefined;
-        const zi = document.getElementById('zoomInfo');
-        if (zi) zi.innerHTML = 'Click any line to zoom the axes to that fuel. Double-click anywhere on the graph to zoom in on that x-point; double-click off the graph to reset.';
-      }
-      chart.update();
-    });
+    window.allCharts.forEach(resetChart);
   }
 });
 
@@ -315,15 +432,39 @@ window.allCharts = [];
   }
   input[type="range"] { width: 300px; vertical-align: middle; }
   .value { color: #fbbf24; font-weight: bold; }
+  .touch-only, .touch-reset { display: none; }
+  @media (pointer: coarse) {
+    .mouse-only { display: none; }
+    .touch-only { display: inline; }
+    .chart-container canvas { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    .touch-reset.on {
+      display: block; position: absolute; right: 8px; bottom: 8px; min-height: 44px; padding: 0 12px;
+      background: #0d1117; color: #7dd3fc; border: 1px solid #334; border-radius: 8px; font: inherit; font-size: 13px;
+    }
+  }
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+    body { padding: 14px max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left)); -webkit-text-size-adjust: 100%; }
+    h1 { font-size: 24px; margin-top: 4px; }
+    h2 { font-size: 19px; margin: 28px 0 8px; }
+    p.intro { margin-bottom: 16px; font-size: 15px; }
+    .chart-container { height: 340px; padding: 8px; }
+    .controls { margin-bottom: 8px; padding: 10px 12px; }
+    .controls label { margin: 0; }
+    .controls label:has(.fuelToggle) { display: inline-flex; align-items: center; min-height: 36px; margin-right: 12px; font-size: 13px; gap: 4px; }
+    .controls label:has(input[type="range"]) { display: block; float: none; }
+    input[type="range"] { width: 100%; height: 40px; margin: 0; }
+    .readout { padding: 8px 12px; margin: 8px 0; font-size: 12px; }
+  }
+  @media (pointer: coarse) and (max-height: 500px) { .chart-container { height: 300px; } }
 </style>
 </head>
 <body>
 
 <h1>Relativity & Rocket Physics</h1>
 <p class="intro">Four interactive graphs exploring time dilation, length contraction, the rocket equation, and relativistic kinetic energy.<br>
-<strong>Right-click and hold</strong> anywhere on a graph to see exact values.
+<span class="mouse-only"><strong>Right-click and hold</strong> anywhere on a graph to see exact values.
 <strong>Double-click</strong> on a graph to zoom the x-axis around that point.
-<strong>Double-click outside</strong> any graph to reset all zoom.</p>
+<strong>Double-click outside</strong> any graph to reset all zoom.</span><span class="touch-only"><strong>Drag along</strong> a graph to see exact values. <strong>Double-tap</strong> to zoom in.</span></p>
 
 <h2>1. Time Dilation vs. Speed</h2>
 <p class="desc">How much time passes on a moving clock for every 1 second of Earth time. Both axes are logarithmic — the interesting behavior is near v = c. Formula: t' / t = √(1 − v²/c²) = 1/γ</p>
@@ -444,6 +585,7 @@ const timeChart = new Chart(document.getElementById('timeChart'), {
           callback: function(val) {
             const labels = ['0', '0.9c', '0.99c', '0.999c', '0.9999c', '0.99999c', '0.999999c'];
             const idx = Math.round(val);
+            if (Math.abs(val - idx) > 1e-6) return axisToSpeed(val).toFixed(Math.min(8, Math.floor(val) + 2 + (this.max - this.min < 1 ? 1 : 0))) + 'c'; // zoomed in: the true speed
             return labels[idx] || '';
           },
           stepSize: 1
@@ -544,6 +686,7 @@ const spaceChart = new Chart(document.getElementById('spaceChart'), {
           callback: function(val) {
             const labels = ['0', '0.9c', '0.99c', '0.999c', '0.9999c', '0.99999c', '0.999999c'];
             const idx = Math.round(val);
+            if (Math.abs(val - idx) > 1e-6) return axisToSpeed(val).toFixed(Math.min(8, Math.floor(val) + 2 + (this.max - this.min < 1 ? 1 : 0))) + 'c'; // zoomed in: the true speed
             return labels[idx] || '';
           },
           stepSize: 1
@@ -716,7 +859,9 @@ const rocketChart = new Chart(document.getElementById('rocketChart'), {
       const yHigh = Math.max(fuelMass(yHighEvalAt, fuel.v_ex, payload), 1e3);
       const logHigh = Math.log10(yHigh) + 0.5;
 
+      chart.options.scales.x.min = 0; // an earlier double-click zoom may have moved it past xMax
       chart.options.scales.x.max = xMax;
+      fitTicks(chart);
       chart.options.scales.y.min = 0.1;
       chart.options.scales.y.max = Math.pow(10, logHigh);
       chart.update();
@@ -727,11 +872,7 @@ const rocketChart = new Chart(document.getElementById('rocketChart'), {
         `<a href="#" id="resetZoom" style="color:#7dd3fc;">Reset zoom</a>`;
       document.getElementById('resetZoom').addEventListener('click', (e) => {
         e.preventDefault();
-        chart.options.scales.x.max = 1;
-        chart.options.scales.y.min = 0.1;
-        chart.options.scales.y.max = undefined;
-        chart.update();
-        document.getElementById('zoomInfo').innerHTML = 'Click any line to zoom the axes to that fuel.';
+        resetChart(chart);
       });
     },
     scales: {
@@ -972,6 +1113,24 @@ keChart.$customTooltipConfig = {
   window.allCharts.push(chart);
   attachChartInteractions(chart);
 });
+document.getElementById('zoomInfo').innerHTML = ZOOM_HINT;
+
+// Phone-width graphs: shorter titles and smaller text so they fit the smaller box
+const narrow = matchMedia('(max-width: 700px)');
+const LONG_Y = window.allCharts.map(ch => ch.options.scales.y.title.text);
+const SHORT_Y = ['Time factor (1 = Earth time)', 'Length (light-years)', 'Fuel (kg), log scale', 'Energy (J), log scale'];
+function fitCharts() {
+  window.allCharts.forEach((ch, i) => {
+    const size = narrow.matches ? 10 : 12;
+    ch.options.scales.y.title.text = narrow.matches ? SHORT_Y[i] : LONG_Y[i];
+    ['x', 'y'].forEach(a => { ch.options.scales[a].ticks.font = { size }; ch.options.scales[a].title.font = { size: narrow.matches ? 11 : 12 }; });
+    ch.options.plugins.legend.labels.font = { size: narrow.matches ? 11 : 12 };
+    ch.options.plugins.legend.labels.boxWidth = narrow.matches ? 16 : 40;
+    ch.update('none');
+  });
+}
+narrow.addEventListener('change', fitCharts);
+if (narrow.matches) fitCharts();
 </script>
 
 </body>
